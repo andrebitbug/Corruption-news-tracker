@@ -26,7 +26,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 HERE = Path(__file__).parent
-UA = "CorruptionWatchPrototype/0.2 (contact: andredevera13@gmail.com)"
+UA = "CorruptionWatchPrototype/0.2 (contact: set-your-email@example.org)"
 KEEP_DAYS = 1200
 NATIONAL = ("inquirer.net", "mb.com.ph", "philstar.com", "rappler.com", "gmanetwork.com", "abs-cbn.com", "pna.gov.ph",
             "bworldonline.com", "manilatimes.net", "tribune.net.ph", "businessmirror.com.ph", "pcij.org", "manilastandard.net",
@@ -110,7 +110,7 @@ def first(rules, text, default):
     return default
 
 # ---- sources ----------------------------------------------------------------------
-def http_get(url, tries=3):
+def http_get(url, tries=4):
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
@@ -118,8 +118,10 @@ def http_get(url, tries=3):
                 return r.read()
         except Exception as e:
             code = getattr(e, "code", 0)
-            print(f"  request problem ({e}); try {i+1}/{tries}", file=sys.stderr)
-            time.sleep(30 if code == 429 else 8)
+            wait = 60 * (i + 1) if code == 429 else 8   # "too many requests": wait longer each time
+            print(f"  request problem ({e}); try {i+1}/{tries}, waiting {wait}s", file=sys.stderr)
+            if i < tries - 1:
+                time.sleep(wait)
     return None
 
 def tier_of(domain):
@@ -151,14 +153,17 @@ def parse_gdelt(obj):
         dom = a.get("domain", "")
         yield dict(title=clean(a.get("title", "")), desc="", url=a.get("url", ""), date=d, outlet=dom, tier=tier_of(dom))
 
+FAILED = []
+
 def gdelt_window(cfg, q, start, end, depth=0):
     """One query over [start, end). If GDELT returns its maximum (250), split the window and ask again."""
     full = f"{q} sourcecountry:{cfg.get('sourcecountry','philippines')} sourcelang:{cfg.get('sourcelang','english')}"
     params = dict(query=full, mode="ArtList", maxrecords=250, format="json", sort="DateAsc",
                   startdatetime=start.strftime("%Y%m%d%H%M%S"), enddatetime=end.strftime("%Y%m%d%H%M%S"))
     raw = http_get("https://api.gdeltproject.org/api/v2/doc/doc?" + urllib.parse.urlencode(params))
-    time.sleep(cfg.get("pause_seconds", 6))
+    time.sleep(cfg.get("pause_seconds", 10))
     if not raw:
+        FAILED.append(dict(q=q, s=start.isoformat(), e=end.isoformat()))   # tried again on the next run
         return []
     try:
         obj = json.loads(raw)
@@ -172,7 +177,7 @@ def gdelt_window(cfg, q, start, end, depth=0):
     return arts
 
 def gdelt_items(cfg, days):
-    end = datetime.datetime.utcnow().replace(microsecond=0)
+    end = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0, tzinfo=None)
     t = end - datetime.timedelta(days=days)
     step = datetime.timedelta(days=cfg.get("window_days", 7))
     while t < end:
@@ -253,6 +258,11 @@ def main():
         if gp.exists():
             cfg = json.load(open(gp))
             days = int(arg("--backfill-days") or (cfg.get("later_run_days", 3) if events else cfg.get("first_run_days", 90)))
+            for g in old.get("gaps", [])[:cfg.get("max_gap_retries", 12)]:   # windows that failed on an earlier run
+                before = len(FAILED)
+                print("retrying a window that failed earlier:", g["s"][:10], "to", g["e"][:10], file=sys.stderr)
+                items += gdelt_window(cfg, g["q"], datetime.datetime.fromisoformat(g["s"]), datetime.datetime.fromisoformat(g["e"]))
+                old["gaps"] = [x for x in old["gaps"] if x != g] if len(FAILED) == before else old["gaps"]
             items += list(gdelt_items(cfg, days))
         fp = HERE / "feeds.json"
         if fp.exists():
@@ -288,7 +298,10 @@ def main():
     cut = (datetime.date.today() - datetime.timedelta(days=KEEP_DAYS)).isoformat()
     events = sorted((e for e in events if e["d"] >= cut), key=lambda e: e["d"], reverse=True)
     out_dir.mkdir(parents=True, exist_ok=True)
-    json.dump(dict(asof=datetime.date.today().isoformat(), sample=False, events=events, coverage={}), open(out_path, "w"), separators=(",", ":"))
+    gaps = []
+    for g in old.get("gaps", []) + FAILED:
+        if g not in gaps: gaps.append(g)
+    json.dump(dict(asof=datetime.date.today().isoformat(), sample=False, events=events, coverage={}, gaps=gaps), open(out_path, "w"), separators=(",", ":"))
     todo = sorted((e for e in events if e.get("status", "unvalidated") == "unvalidated"), key=lambda e: (-e.get("score", 0), e["d"]), reverse=False)
     with open(sheet_path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
@@ -296,7 +309,7 @@ def main():
         for e in todo:
             w.writerow(["", e["url"], e["d"], e["t"], e["outlet"], place_label(e, places), "", e["cat"], e["st"], e.get("conf", ""), e.get("score", 0)])
     n_unplaced = sum(1 for e in events if not e.get("p"))
-    print(f"added {added}; total {len(events)}; need a place {n_unplaced}; waiting for validation {len(todo)}")
+    print(f"added {added}; total {len(events)}; need a place {n_unplaced}; waiting for validation {len(todo)}; windows to retry next run {len(gaps)}")
 
 if __name__ == "__main__":
     main()
