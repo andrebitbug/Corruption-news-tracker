@@ -1,0 +1,47 @@
+name: Collect news and publish map
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      backfill_days:
+        description: "Optional. Days to look back (GDELT keeps about 90). Leave empty for a normal run."
+        required: false
+        default: ""
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run collector
+        working-directory: pipeline
+        env:
+          LIVE_OUT_DIR: ../site/data
+        run: python3 collect.py ${{ github.event.inputs.backfill_days && format('--backfill-days {0}', github.event.inputs.backfill_days) || '' }}
+      - name: Save results
+        run: |
+          git config user.name "collector-bot"
+          git config user.email "collector-bot@users.noreply.github.com"
+          git add site/data/live-events.json site/data/validation-sheet.csv
+          git diff --cached --quiet || (git commit -m "Update collected reports" && git push)
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
