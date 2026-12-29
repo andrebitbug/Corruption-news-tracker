@@ -1,0 +1,13 @@
+{
+  "sourcecountry": "philippines",
+  "sourcelang": "english",
+  "queries": [
+    "(corruption OR graft OR malversation OR plunder OR kickback OR bribery OR extortion)",
+    "(\"flood control\" OR \"ghost project\" OR \"ghost projects\" OR overpriced OR overpricing OR substandard OR \"bid rigging\")",
+    "(Ombudsman OR Sandiganbayan OR \"Commission on Audit\" OR unliquidated OR anomalous OR irregularities)"
+  ],
+  "first_run_days": 90,
+  "later_run_days": 3,
+  "window_days": 7,
+  "pause_seconds": 6
+}
