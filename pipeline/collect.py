@@ -26,7 +26,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 HERE = Path(__file__).parent
-UA = "CorruptionWatchPrototype/0.2 (contact: set-your-email@example.org)"
+UA = "CorruptionWatchPrototype/0.2 (contact: andredevera13@gmail.com)"
 KEEP_DAYS = 1200
 NATIONAL = ("inquirer.net", "mb.com.ph", "philstar.com", "rappler.com", "gmanetwork.com", "abs-cbn.com", "pna.gov.ph",
             "bworldonline.com", "manilatimes.net", "tribune.net.ph", "businessmirror.com.ph", "pcij.org", "manilastandard.net",
